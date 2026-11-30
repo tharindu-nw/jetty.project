@@ -176,9 +176,9 @@
   </licenses>
 
   <scm>
-    <connection>scm:git:https://github.com/wso2/jetty.project.git</connection>
-    <developerConnection>scm:git:https://github.com/wso2/jetty.project.git</developerConnection>
-    <url>https://github.com/wso2/jetty.project</url>
+    <connection>scm:git:https://github.com/wso2/wso2-jetty.git</connection>
+    <developerConnection>scm:git:https://github.com/wso2/wso2-jetty.git</developerConnection>
+    <url>https://github.com/wso2/wso2-jetty</url>
     <tag>HEAD</tag>
   </scm>
 
