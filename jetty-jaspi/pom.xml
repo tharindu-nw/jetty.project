@@ -62,8 +62,8 @@
     <dependency>
       <groupId>org.glassfish.jaxb</groupId>
       <artifactId>jaxb-runtime</artifactId>
-      <!-- Must stay on 3.x as 4.x is for Java 11 -->
-      <version>3.0.2</version>
+      <!-- Must stay on 2.3.x: it implements the javax.xml.bind API used here; 3.x and 4.x implement jakarta.xml.bind -->
+      <version>2.3.9</version>
       <scope>test</scope>
     </dependency>
     <dependency>
