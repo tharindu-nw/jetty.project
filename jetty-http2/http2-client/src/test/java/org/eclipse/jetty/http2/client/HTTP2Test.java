@@ -30,12 +30,15 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.IntFunction;
 import javax.servlet.http.HttpServlet;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 
 import org.eclipse.jetty.http.HostPortHttpField;
 import org.eclipse.jetty.http.HttpFields;
+import org.eclipse.jetty.http.HttpHeader;
 import org.eclipse.jetty.http.HttpScheme;
 import org.eclipse.jetty.http.HttpStatus;
 import org.eclipse.jetty.http.HttpVersion;
@@ -106,6 +109,56 @@ public class HTTP2Test extends AbstractTest
         });
 
         assertTrue(latch.await(5, TimeUnit.SECONDS));
+    }
+
+    @Test
+    public void testAuthorityHostMatch() throws Exception
+    {
+        testAuthorityHost(port -> "localhost:" + port, HttpStatus.OK_200);
+    }
+
+    @Test
+    public void testAuthorityHostMatchIgnoringCase() throws Exception
+    {
+        testAuthorityHost(port -> "LocalHost:" + port, HttpStatus.OK_200);
+    }
+
+    @Test
+    public void testAuthorityHostMismatch() throws Exception
+    {
+        testAuthorityHost(port -> "evil.example:" + port, HttpStatus.BAD_REQUEST_400);
+    }
+
+    @Test
+    public void testAuthorityPortMismatch() throws Exception
+    {
+        testAuthorityHost(port -> "localhost:" + (port + 1), HttpStatus.BAD_REQUEST_400);
+    }
+
+    private void testAuthorityHost(IntFunction<String> host, int expectedStatus) throws Exception
+    {
+        start(new EmptyHttpServlet());
+
+        Session session = newClient(new Session.Listener.Adapter());
+
+        HttpFields fields = new HttpFields();
+        fields.put(HttpHeader.HOST, host.apply(connector.getLocalPort()));
+        MetaData.Request metaData = newRequest("GET", fields);
+        HeadersFrame frame = new HeadersFrame(metaData, null, true);
+        AtomicReference<MetaData.Response> responseRef = new AtomicReference<>();
+        CountDownLatch latch = new CountDownLatch(1);
+        session.newStream(frame, new Promise.Adapter<>(), new Stream.Listener.Adapter()
+        {
+            @Override
+            public void onHeaders(Stream stream, HeadersFrame frame)
+            {
+                responseRef.set((MetaData.Response)frame.getMetaData());
+                latch.countDown();
+            }
+        });
+
+        assertTrue(latch.await(5, TimeUnit.SECONDS));
+        assertEquals(expectedStatus, responseRef.get().getStatus());
     }
 
     @Test

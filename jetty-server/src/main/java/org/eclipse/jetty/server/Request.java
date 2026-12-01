@@ -65,6 +65,7 @@ import javax.servlet.http.Part;
 import org.eclipse.jetty.http.BadMessageException;
 import org.eclipse.jetty.http.HostPortHttpField;
 import org.eclipse.jetty.http.HttpCompliance;
+import org.eclipse.jetty.http.HttpComplianceSection;
 import org.eclipse.jetty.http.HttpCookie;
 import org.eclipse.jetty.http.HttpField;
 import org.eclipse.jetty.http.HttpFields;
@@ -1828,14 +1829,23 @@ public class Request implements HttpServletRequest
         if (uri.hasViolations())
         {
             // Replaced in jetty-10 with URICompliance from the HttpConfiguration.
-            Connection connection = _channel == null ? null : _channel.getConnection();
-            HttpCompliance compliance = connection instanceof HttpConnection
-                ? ((HttpConnection)connection).getHttpCompliance()
-                : _channel != null ? _channel.getConnector().getBean(HttpCompliance.class) : null;
-
+            HttpCompliance compliance = getHttpCompliance();
             String badMessage = HttpCompliance.checkUriCompliance(compliance, uri);
             if (badMessage != null)
                 throw new BadMessageException(badMessage);
+        }
+
+        // The authority of the request URI (from the absolute-form request target,
+        // the CONNECT authority-form request target or the HTTP/2 :authority
+        // pseudo-header) must match the Host header, when both are present.
+        if (!authorityMatches(uri, request.getFields()))
+        {
+            HttpCompliance compliance = getHttpCompliance();
+            if (compliance == null || compliance.sections().contains(HttpComplianceSection.MISMATCHED_AUTHORITY))
+                throw new BadMessageException("Authority!=Host");
+            if (LOG.isDebugEnabled())
+                LOG.debug("{} allowed in {}: authority={} host={}", HttpComplianceSection.MISMATCHED_AUTHORITY, compliance,
+                    uri.getAuthority(), request.getFields().get(HttpHeader.HOST));
         }
 
         String encoded;
@@ -1875,6 +1885,60 @@ public class Request implements HttpServletRequest
             throw new BadMessageException(400, "Bad URI");
         }
         setPathInfo(path);
+    }
+
+    private HttpCompliance getHttpCompliance()
+    {
+        Connection connection = _channel == null ? null : _channel.getConnection();
+        return connection instanceof HttpConnection
+            ? ((HttpConnection)connection).getHttpCompliance()
+            : _channel != null ? _channel.getConnector().getBean(HttpCompliance.class) : null;
+    }
+
+    private static boolean authorityMatches(HttpURI uri, HttpFields fields)
+    {
+        String uriHost = uri.getHost();
+        String host = fields == null ? null : fields.get(HttpHeader.HOST);
+        // Either both are null or only one is present.
+        if (uriHost == null || host == null)
+            return true;
+
+        // Both are present, must match.
+
+        // Direct hit, hosts must be compared ignoring case.
+        if (host.equalsIgnoreCase(uri.getAuthority()))
+            return true;
+
+        HostPort hostPort;
+        try
+        {
+            hostPort = new HostPort(host);
+        }
+        catch (IllegalArgumentException x)
+        {
+            return false;
+        }
+
+        // Handle default ports: example.com matches example.com:80.
+        int defaultPort = defaultPort(uri.getScheme());
+        int uriPort = uri.getPort();
+        int effectiveURIPort = uriPort <= 0 ? defaultPort : uriPort;
+        int port = hostPort.getPort();
+        int effectiveHostPort = port <= 0 ? defaultPort : port;
+        if (effectiveURIPort != effectiveHostPort)
+            return false;
+
+        // Same effective port, compare hosts ignoring case.
+        return uriHost.equalsIgnoreCase(hostPort.getHost());
+    }
+
+    private static int defaultPort(String scheme)
+    {
+        if (HttpScheme.HTTPS.is(scheme) || HttpScheme.WSS.is(scheme))
+            return 443;
+        if (HttpScheme.HTTP.is(scheme) || HttpScheme.WS.is(scheme))
+            return 80;
+        return -1;
     }
 
     public org.eclipse.jetty.http.MetaData.Request getMetaData()
