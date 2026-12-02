@@ -1837,15 +1837,15 @@ public class Request implements HttpServletRequest
 
         // The authority of the request URI (from the absolute-form request target,
         // the CONNECT authority-form request target or the HTTP/2 :authority
-        // pseudo-header) must match the Host header, when both are present.
+        // pseudo-header) must match every Host header, when both are present.
         if (!authorityMatches(uri, request.getFields()))
         {
-            HttpCompliance compliance = getHttpCompliance();
+            HttpCompliance compliance = getAuthorityCompliance();
             if (compliance == null || compliance.sections().contains(HttpComplianceSection.MISMATCHED_AUTHORITY))
                 throw new BadMessageException("Authority!=Host");
             if (LOG.isDebugEnabled())
                 LOG.debug("{} allowed in {}: authority={} host={}", HttpComplianceSection.MISMATCHED_AUTHORITY, compliance,
-                    uri.getAuthority(), request.getFields().get(HttpHeader.HOST));
+                    uri.getAuthority(), request.getFields().getValuesList(HttpHeader.HOST));
         }
 
         String encoded;
@@ -1895,16 +1895,38 @@ public class Request implements HttpServletRequest
             : _channel != null ? _channel.getConnector().getBean(HttpCompliance.class) : null;
     }
 
+    private HttpCompliance getAuthorityCompliance()
+    {
+        HttpCompliance compliance = getHttpCompliance();
+        if (compliance == null && _channel != null && _channel.getConnector() != null)
+        {
+            // HTTP/2 and FastCGI connections have no HttpCompliance of their own,
+            // so use the one of the HTTP/1 connection factory of the same connector.
+            HttpConnectionFactory http1 = _channel.getConnector().getConnectionFactory(HttpConnectionFactory.class);
+            if (http1 != null)
+                compliance = http1.getHttpCompliance();
+        }
+        return compliance;
+    }
+
     private static boolean authorityMatches(HttpURI uri, HttpFields fields)
     {
         String uriHost = uri.getHost();
-        String host = fields == null ? null : fields.get(HttpHeader.HOST);
         // Either both are null or only one is present.
-        if (uriHost == null || host == null)
+        if (uriHost == null || fields == null)
             return true;
 
-        // Both are present, must match.
+        // Both are present, every Host header must match, not only the first one.
+        for (String host : fields.getValuesList(HttpHeader.HOST))
+        {
+            if (!hostMatches(uri, uriHost, host))
+                return false;
+        }
+        return true;
+    }
 
+    private static boolean hostMatches(HttpURI uri, String uriHost, String host)
+    {
         // Direct hit, hosts must be compared ignoring case.
         if (host.equalsIgnoreCase(uri.getAuthority()))
             return true;
@@ -1924,7 +1946,10 @@ public class Request implements HttpServletRequest
         int uriPort = uri.getPort();
         int effectiveURIPort = uriPort <= 0 ? defaultPort : uriPort;
         int port = hostPort.getPort();
-        int effectiveHostPort = port <= 0 ? defaultPort : port;
+        // A Host without a port takes the default port of the scheme. A CONNECT
+        // target has no scheme, so a Host without a port takes the target port,
+        // as in "CONNECT server.example.com:80" with "Host: server.example.com".
+        int effectiveHostPort = port > 0 ? port : defaultPort > 0 ? defaultPort : effectiveURIPort;
         if (effectiveURIPort != effectiveHostPort)
             return false;
 

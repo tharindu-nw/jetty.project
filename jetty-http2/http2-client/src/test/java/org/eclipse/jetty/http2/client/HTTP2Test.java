@@ -37,6 +37,7 @@ import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 
 import org.eclipse.jetty.http.HostPortHttpField;
+import org.eclipse.jetty.http.HttpCompliance;
 import org.eclipse.jetty.http.HttpFields;
 import org.eclipse.jetty.http.HttpHeader;
 import org.eclipse.jetty.http.HttpScheme;
@@ -54,8 +55,12 @@ import org.eclipse.jetty.http2.frames.HeadersFrame;
 import org.eclipse.jetty.http2.frames.ResetFrame;
 import org.eclipse.jetty.http2.frames.SettingsFrame;
 import org.eclipse.jetty.http2.hpack.HpackException;
+import org.eclipse.jetty.http2.server.HTTP2CServerConnectionFactory;
 import org.eclipse.jetty.http2.server.RawHTTP2ServerConnectionFactory;
 import org.eclipse.jetty.server.HttpConfiguration;
+import org.eclipse.jetty.server.HttpConnectionFactory;
+import org.eclipse.jetty.servlet.ServletContextHandler;
+import org.eclipse.jetty.servlet.ServletHolder;
 import org.eclipse.jetty.util.BufferUtil;
 import org.eclipse.jetty.util.Callback;
 import org.eclipse.jetty.util.FuturePromise;
@@ -135,9 +140,30 @@ public class HTTP2Test extends AbstractTest
         testAuthorityHost(port -> "localhost:" + (port + 1), HttpStatus.BAD_REQUEST_400);
     }
 
+    @Test
+    public void testAuthorityHostMismatchAllowedByHttp1Compliance() throws Exception
+    {
+        // The HTTP/2 connection uses the compliance of the HTTP/1 connection factory of the same connector.
+        HttpConfiguration httpConfig = new HttpConfiguration();
+        prepareServer(new HTTP2CServerConnectionFactory(httpConfig), new HttpConnectionFactory(httpConfig, HttpCompliance.RFC2616));
+        ServletContextHandler context = new ServletContextHandler(server, "/", true, false);
+        context.addServlet(new ServletHolder(new EmptyHttpServlet()), servletPath + "/*");
+        server.start();
+        prepareClient();
+        client.start();
+
+        testAuthorityHost(port -> "evil.example:" + port, HttpStatus.OK_200, false);
+    }
+
     private void testAuthorityHost(IntFunction<String> host, int expectedStatus) throws Exception
     {
-        start(new EmptyHttpServlet());
+        testAuthorityHost(host, expectedStatus, true);
+    }
+
+    private void testAuthorityHost(IntFunction<String> host, int expectedStatus, boolean start) throws Exception
+    {
+        if (start)
+            start(new EmptyHttpServlet());
 
         Session session = newClient(new Session.Listener.Adapter());
 

@@ -34,6 +34,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.EnumSet;
 import java.util.Enumeration;
 import java.util.List;
 import java.util.Locale;
@@ -82,6 +83,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -918,6 +920,21 @@ public class RequestTest
         assertThat(response.getStatus(), is(HttpStatus.BAD_REQUEST_400));
     }
 
+    @ParameterizedTest
+    @CsvSource({"myhost,200", "MyHost,200", "otherhost,400"})
+    public void testConnectRequestHostWithoutPort(String host, int status) throws Exception
+    {
+        _handler._checker = (request, response) -> true;
+
+        String rawResponse = _connector.getResponse(
+            "CONNECT myhost:9999 HTTP/1.1\n" +
+                "Host: " + host + "\n" +
+                "Connection: close\n" +
+                "\n");
+        HttpTester.Response response = HttpTester.parseResponse(rawResponse);
+        assertThat(response.getStatus(), is(status));
+    }
+
     public static Stream<Arguments> authorityHostCases()
     {
         return Stream.of(
@@ -977,13 +994,39 @@ public class RequestTest
             "Connection: close\n" +
             "\n";
 
-        HttpCompliance.CUSTOM0.sections().clear();
-        HttpCompliance.CUSTOM0.sections().addAll(HttpCompliance.RFC7230.sections());
-        _connector.getBean(HttpConnectionFactory.class).setHttpCompliance(HttpCompliance.CUSTOM0);
-        assertThat(_connector.getResponse(request), startsWith("HTTP/1.1 400"));
+        // CUSTOM0 is shared by the whole JVM, so restore its sections afterwards.
+        EnumSet<HttpComplianceSection> original = EnumSet.copyOf(HttpCompliance.CUSTOM0.sections());
+        try
+        {
+            HttpCompliance.CUSTOM0.sections().clear();
+            HttpCompliance.CUSTOM0.sections().addAll(HttpCompliance.RFC7230.sections());
+            _connector.getBean(HttpConnectionFactory.class).setHttpCompliance(HttpCompliance.CUSTOM0);
+            assertThat(_connector.getResponse(request), startsWith("HTTP/1.1 400"));
 
-        HttpCompliance.CUSTOM0.sections().remove(HttpComplianceSection.MISMATCHED_AUTHORITY);
-        assertThat(_connector.getResponse(request), startsWith("HTTP/1.1 200"));
+            HttpCompliance.CUSTOM0.sections().remove(HttpComplianceSection.MISMATCHED_AUTHORITY);
+            assertThat(_connector.getResponse(request), startsWith("HTTP/1.1 200"));
+        }
+        finally
+        {
+            HttpCompliance.CUSTOM0.sections().clear();
+            HttpCompliance.CUSTOM0.sections().addAll(original);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"evil.example", "myhost:666"})
+    public void testAbsoluteURIAuthorityDuplicateHost(String secondHost) throws Exception
+    {
+        _handler._checker = (request, response) -> true;
+
+        String rawResponse = _connector.getResponse(
+            "GET http://myhost:8888/ HTTP/1.1\n" +
+                "Host: myhost:8888\n" +
+                "Host: " + secondHost + "\n" +
+                "Connection: close\n" +
+                "\n");
+        HttpTester.Response response = HttpTester.parseResponse(rawResponse);
+        assertThat(response.getStatus(), is(HttpStatus.BAD_REQUEST_400));
     }
 
     @Test
